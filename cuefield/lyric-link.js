@@ -39,7 +39,10 @@ function linesAtClimax(lines, time) {
 
 function containsPronoun(text, values) {
   const normalized = ` ${normalize(text)} `;
-  return values.some((value) => value.length === 1 ? normalized.includes(value) : normalized.includes(` ${value} `));
+  return values.some((value) => {
+    if (value.length === 1 && /[\u3400-\u9fff]/.test(value)) return normalized.includes(value);
+    return normalized.includes(` ${value} `);
+  });
 }
 
 function isCallResponse(fromText, toText) {
