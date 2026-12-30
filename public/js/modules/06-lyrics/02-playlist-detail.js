@@ -693,6 +693,9 @@ function renderUserPlaylistsList(opts) {
   bindPlaylistPanelDetailScroller();
   if (typeof requestNextPlaylistCatalogPage === 'function' && end >= cache.entries.length - 8) requestNextPlaylistCatalogPage('panel-near-end');
   if (opts.animate && seq === playlistRenderSeq) animateVisiblePanelList($pl, '.pl-card', document.getElementById('playlist-panel'));
+  if (typeof homePlatformRecommendationState !== 'undefined' && homePlatformRecommendationState && homePlatformRecommendationState.open && homePlatformRecommendationState.source === 'qq' && typeof renderHomePlatformRecommendations === 'function') {
+    renderHomePlatformRecommendations();
+  }
 }
 function renderMyPodcastCollections(opts) {
   opts = opts || {};

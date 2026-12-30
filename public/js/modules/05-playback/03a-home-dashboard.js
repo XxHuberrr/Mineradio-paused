@@ -26,6 +26,7 @@ var homePlatformRecommendationState = {
   source: 'netease',
   previousFocus: null,
   neteaseLoading: false,
+  qqLoading: false,
   feeds: {
     qishui: { loading: false, loaded: false, songs: [], error: '', message: '', mode: '', source: '', fallback: false, provenance: '' },
     kugou: { loading: false, loaded: false, songs: [], error: '', message: '', mode: '', source: '', fallback: false, provenance: '' },
@@ -883,11 +884,25 @@ function homePlatformRecommendationFeedConfig(source) {
   }[source] || null;
 }
 
+function homePlatformPlaylistProvider(item) {
+  if (!item) return 'netease';
+  return typeof normalizePlaylistProvider === 'function'
+    ? normalizePlaylistProvider(item.provider)
+    : String(item.provider || 'netease').toLowerCase();
+}
+
+function homePlatformQqPlaylists() {
+  return (Array.isArray(userPlaylists) ? userPlaylists : []).filter(function (pl) {
+    return pl && homePlatformPlaylistProvider(pl) === 'qq';
+  });
+}
+
 function homePlatformRecommendationCard(kind, index, item, label) {
   item = item || {};
   var title = item.name || item.title || '未命名内容';
   var sub = '';
   if (kind === 'netease-playlist') sub = (item.trackCount ? item.trackCount + ' 首' : '推荐歌单') + (item.playCount ? ' · ' + compactHomeCount(item.playCount) + ' 播放' : '');
+  else if (kind === 'qq-playlist') sub = (item.trackCount ? item.trackCount + ' 首' : 'QQ 音乐歌单') + (item.playCount ? ' · ' + compactHomeCount(item.playCount) + ' 播放' : '');
   else sub = homeDashboardSubtitle(item) || label;
   var cover = item.cover || item.picUrl || homeDashboardSongCover(item, 180) || '';
   var coverStyle = cover ? ' style="background-image:url(&quot;' + escHtml(cssImageUrl(cover)) + '&quot;)"' : '';
@@ -1007,7 +1022,11 @@ function renderHomePlatformRecommendations() {
       return;
     }
     var sections = [];
-    var playlists = Array.isArray(homeDiscoverState.playlists) ? homeDiscoverState.playlists.slice(0, 6) : [];
+    var playlists = Array.isArray(homeDiscoverState.playlists)
+      ? homeDiscoverState.playlists.filter(function (item) {
+          return item && homePlatformPlaylistProvider(item) === 'netease';
+        }).slice(0, 6)
+      : [];
     var songs = Array.isArray(homeDiscoverState.songs) ? homeDiscoverState.songs : [];
     if (playlists.length) {
       sections.push('<section><h3>推荐歌单</h3><div class="home-platform-recommend-grid">' + playlists.map(function (item, index) {
@@ -1025,13 +1044,35 @@ function renderHomePlatformRecommendations() {
       list.innerHTML = sections.join('');
       if (songs.length) renderHomePlatformDailyWindow(true);
     } else {
+      var neteaseLoggedIn = typeof loginStatus !== 'undefined' && !!(loginStatus && loginStatus.loggedIn);
       status.textContent = homeDiscoverState.error ? '网易云推荐读取失败' : '网易云暂未返回推荐内容';
       status.classList.toggle('is-error', !!homeDiscoverState.error);
-      list.innerHTML = homePlatformRecommendationEmptyHtml('netease', homeDiscoverState.loggedIn
+      list.innerHTML = homePlatformRecommendationEmptyHtml('netease', neteaseLoggedIn
         ? '平台本次没有返回推荐内容，未使用搜索结果补位。'
         : '登录网易云后可读取推荐歌单与每日推荐，未使用关键词搜索替代。');
     }
     return;
+  }
+
+  if (source === 'qq') {
+    if (homePlatformRecommendationState.qqLoading) {
+      status.textContent = '正在同步 QQ 音乐歌单…';
+      list.innerHTML = '<div class="home-platform-recommend-loading">正在同步推荐内容</div>';
+      return;
+    }
+    var qqPlaylists = homePlatformQqPlaylists();
+    if (qqPlaylists.length) {
+      status.textContent = '已同步 ' + qqPlaylists.length + ' 个 QQ 音乐歌单';
+      list.innerHTML = '<section><h3>QQ 音乐歌单</h3><div class="home-platform-recommend-grid">' + qqPlaylists.map(function (item, index) {
+        return homePlatformRecommendationCard('qq-playlist', index, item, 'QQ 音乐歌单');
+      }).join('') + '</div></section>';
+      return;
+    }
+    if (typeof qqLoginStatus !== 'undefined' && qqLoginStatus && qqLoginStatus.loggedIn) {
+      status.textContent = 'QQ 音乐暂未返回歌单';
+      list.innerHTML = homePlatformRecommendationEmptyHtml('qq', 'QQ 音乐暂未返回可同步歌单，可点击刷新重试。');
+      return;
+    }
   }
 
   var feedConfig = homePlatformRecommendationFeedConfig(source);
@@ -1138,12 +1179,36 @@ async function loadHomePlatformFeedRecommendations(source, force) {
   }
 }
 
+async function loadHomePlatformQqRecommendations(force) {
+  if (homePlatformRecommendationState.qqLoading) return;
+  if (typeof qqLoginStatus === 'undefined' || !qqLoginStatus || !qqLoginStatus.loggedIn) {
+    renderHomePlatformRecommendations();
+    return;
+  }
+  if (!force && homePlatformQqPlaylists().length) {
+    renderHomePlatformRecommendations();
+    return;
+  }
+  homePlatformRecommendationState.qqLoading = true;
+  renderHomePlatformRecommendations();
+  try {
+    if (typeof refreshUserPlaylists === 'function') await refreshUserPlaylists(!!force);
+  } catch (error) {
+    console.warn('[HomePlatformQq]', error);
+  } finally {
+    homePlatformRecommendationState.qqLoading = false;
+    renderHomePlatformRecommendations();
+  }
+}
+
 async function loadHomePlatformRecommendations(source, force) {
   homePlatformRecommendationState.source = source || 'netease';
   renderHomePlatformRecommendations();
   try {
     if (homePlatformRecommendationState.source === 'netease') {
       await loadHomePlatformNeteaseRecommendations(force);
+    } else if (homePlatformRecommendationState.source === 'qq') {
+      await loadHomePlatformQqRecommendations(force);
     } else if (homePlatformRecommendationFeedConfig(homePlatformRecommendationState.source)) {
       await loadHomePlatformFeedRecommendations(homePlatformRecommendationState.source, force);
     }
@@ -1151,6 +1216,24 @@ async function loadHomePlatformRecommendations(source, force) {
     console.warn('[HomePlatformRecommendations]', error);
   }
   renderHomePlatformRecommendations();
+}
+
+function openHomePlatformQqPlaylist(index) {
+  var item = homePlatformQqPlaylists()[index];
+  if (!item || !item.id) {
+    if (typeof openHomeDashboardLibrary === 'function') openHomeDashboardLibrary();
+    return;
+  }
+  homeForcedOpen = false;
+  homeSuppressed = false;
+  if (typeof setHomeControlsLocked === 'function') setHomeControlsLocked(false);
+  if (typeof openPlaylistPanelTab === 'function') openPlaylistPanelTab('playlists', true);
+  var requestId = typeof playlistPanelProviderId === 'function'
+    ? playlistPanelProviderId('qq', item.id)
+    : ('qq:' + item.id);
+  if (typeof loadPlaylistIntoQueueById === 'function') {
+    loadPlaylistIntoQueueById(requestId, true, item.name || '');
+  }
 }
 
 function playHomePlatformFeedSong(source, index) {
@@ -1206,6 +1289,7 @@ function bindHomePlatformRecommendationControls() {
     var index = Number(card.getAttribute('data-home-recommend-index')) || 0;
     closeHomePlatformRecommendations();
     if (kind === 'netease-playlist' && typeof openHomePlaylist === 'function') openHomePlaylist(index);
+    else if (kind === 'qq-playlist') openHomePlatformQqPlaylist(index);
     else if (kind === 'netease-song' && typeof playHomeSong === 'function') playHomeSong(index);
     else if (/^(qishui|kugou|spotify)-song$/.test(kind)) playHomePlatformFeedSong(kind.replace(/-song$/, ''), index);
   });
@@ -1234,9 +1318,11 @@ function openHomePlatformRecommendations(preferredSource) {
   mask.setAttribute('aria-hidden', 'false');
   var defaultSource = loginStatus && loginStatus.loggedIn
     ? 'netease'
-    : (qishuiLoginStatus && (qishuiLoginStatus.loggedIn || qishuiLoginStatus.configured)
-      ? 'qishui'
-      : (kugouLoginStatus && kugouLoginStatus.loggedIn ? 'kugou' : 'netease'));
+    : (typeof qqLoginStatus !== 'undefined' && qqLoginStatus && qqLoginStatus.loggedIn
+      ? 'qq'
+      : (qishuiLoginStatus && (qishuiLoginStatus.loggedIn || qishuiLoginStatus.configured)
+        ? 'qishui'
+        : (kugouLoginStatus && kugouLoginStatus.loggedIn ? 'kugou' : 'netease')));
   var source = /^(netease|qishui|qq|kugou)$/.test(String(preferredSource || '')) ? preferredSource : defaultSource;
   loadHomePlatformRecommendations(source, false);
   setTimeout(function () {
